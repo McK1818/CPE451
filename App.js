@@ -10,7 +10,6 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
-// 📌 นำเข้า SafeArea จาก react-native-safe-area-context เพื่อจัดการขอบจอและรอยบากได้ดีที่สุด
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 const MQTT_BROKER = "wss://broker.emqx.io:8084/mqtt";
@@ -45,14 +44,12 @@ export default function App() {
       try {
         const parsedData = JSON.parse(payload.toString());
 
-        // 🛠️ แก้ปัญหา Key ซ้ำ: ตรวจสอบว่ามีข้อความ ID นี้ในประวัติแล้วหรือยัง
         setChatHistory((prev) => {
           const isDuplicate = prev.some((msg) => msg.id === parsedData.id);
           if (isDuplicate) return prev; // ถ้ามีแล้ว ไม่ต้องทำอะไร
           return [parsedData, ...prev]; // ถ้ายังไม่มี ให้เพิ่มเข้าไป
         });
       } catch (e) {
-        // 🛠️ กรณีไม่ใช่ JSON ให้สุ่ม ID เผื่อไว้เพื่อไม่ให้ซ้ำ
         const fallbackId = Date.now().toString() + Math.random().toString();
         setChatHistory((prev) => [
           { sender: "Unknown", text: payload.toString(), id: fallbackId },
@@ -116,7 +113,6 @@ export default function App() {
   };
 
   return (
-    // 📌 หุ้มแอปด้วย SafeAreaProvider เสมอเมื่อใช้ react-native-safe-area-context
     <SafeAreaProvider>
       <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
         <KeyboardAvoidingView
@@ -140,7 +136,6 @@ export default function App() {
           {/* ── Chat History ── */}
           <FlatList
             data={chatHistory}
-            // 🛠️ แก้ปัญหา Key ซ้ำ: เอา index มาผูกกับ id รับรองว่าไม่ซ้ำ 100%
             keyExtractor={(item, index) =>
               item.id ? `${item.id}-${index}` : index.toString()
             }
