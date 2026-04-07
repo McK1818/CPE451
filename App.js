@@ -4,13 +4,14 @@ import {
   FlatList,
   KeyboardAvoidingView,
   Platform,
-  SafeAreaView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
+// 📌 นำเข้า SafeArea จาก react-native-safe-area-context เพื่อจัดการขอบจอและรอยบากได้ดีที่สุด
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
 const MQTT_BROKER = "wss://broker.emqx.io:8084/mqtt";
 const CHAT_TOPIC = "spu/demo/chat"; // 📌 ต้องใช้ Topic เดียวกันทั้ง 2 เครื่อง
@@ -43,10 +44,18 @@ export default function App() {
     client.on("message", (topic, payload) => {
       try {
         const parsedData = JSON.parse(payload.toString());
-        setChatHistory((prev) => [parsedData, ...prev]);
+
+        // 🛠️ แก้ปัญหา Key ซ้ำ: ตรวจสอบว่ามีข้อความ ID นี้ในประวัติแล้วหรือยัง
+        setChatHistory((prev) => {
+          const isDuplicate = prev.some((msg) => msg.id === parsedData.id);
+          if (isDuplicate) return prev; // ถ้ามีแล้ว ไม่ต้องทำอะไร
+          return [parsedData, ...prev]; // ถ้ายังไม่มี ให้เพิ่มเข้าไป
+        });
       } catch (e) {
+        // 🛠️ กรณีไม่ใช่ JSON ให้สุ่ม ID เผื่อไว้เพื่อไม่ให้ซ้ำ
+        const fallbackId = Date.now().toString() + Math.random().toString();
         setChatHistory((prev) => [
-          { sender: "Unknown", text: payload.toString(), id: Date.now() },
+          { sender: "Unknown", text: payload.toString(), id: fallbackId },
           ...prev,
         ]);
       }
@@ -107,69 +116,76 @@ export default function App() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        {/* ── Header Area ── */}
-        <View style={styles.header}>
-          <Text style={styles.title}>MQTT Chat</Text>
-          <Text style={styles.statusText}>Status: {status}</Text>
+    // 📌 หุ้มแอปด้วย SafeAreaProvider เสมอเมื่อใช้ react-native-safe-area-context
+    <SafeAreaProvider>
+      <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+        >
+          {/* ── Header Area ── */}
+          <View style={styles.header}>
+            <Text style={styles.title}>MQTT Chat</Text>
+            <Text style={styles.statusText}>Status: {status}</Text>
 
-          {/* ช่องกรอกชื่อผู้ใช้ */}
-          <TextInput
-            style={styles.nameInput}
-            value={username}
-            onChangeText={setUsername}
-            placeholder="ใส่ชื่อของคุณ (เช่น Alexsander I)"
+            {/* ช่องกรอกชื่อผู้ใช้ */}
+            <TextInput
+              style={styles.nameInput}
+              value={username}
+              onChangeText={setUsername}
+              placeholder="ใส่ชื่อของคุณ (เช่น Alexsander I)"
+            />
+          </View>
+
+          {/* ── Chat History ── */}
+          <FlatList
+            data={chatHistory}
+            // 🛠️ แก้ปัญหา Key ซ้ำ: เอา index มาผูกกับ id รับรองว่าไม่ซ้ำ 100%
+            keyExtractor={(item, index) =>
+              item.id ? `${item.id}-${index}` : index.toString()
+            }
+            renderItem={renderMessageItem}
+            inverted
+            contentContainerStyle={styles.chatContainer}
+            showsVerticalScrollIndicator={false}
           />
-        </View>
 
-        {/* ── Chat History ── */}
-        <FlatList
-          data={chatHistory}
-          keyExtractor={(item, index) =>
-            item.id ? item.id.toString() : index.toString()
-          }
-          renderItem={renderMessageItem}
-          inverted
-          contentContainerStyle={styles.chatContainer}
-          showsVerticalScrollIndicator={false}
-        />
-
-        {/* ── Input Area ── */}
-        <View style={styles.inputArea}>
-          <TextInput
-            style={styles.textInput}
-            value={message}
-            onChangeText={setMessage}
-            placeholder="พิมพ์ข้อความ..."
-            returnKeyType="send"
-            onSubmitEditing={sendMessage}
-          />
-          <TouchableOpacity
-            style={[
-              styles.sendButton,
-              { backgroundColor: status === "connected" ? "#007bff" : "#ccc" },
-            ]}
-            onPress={sendMessage}
-            disabled={status !== "connected"}
-          >
-            <Text style={styles.sendButtonText}>Send</Text>
-          </TouchableOpacity>
-        </View>
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+          {/* ── Input Area ── */}
+          <View style={styles.inputArea}>
+            <TextInput
+              style={styles.textInput}
+              value={message}
+              onChangeText={setMessage}
+              placeholder="พิมพ์ข้อความ..."
+              returnKeyType="send"
+              onSubmitEditing={sendMessage}
+            />
+            <TouchableOpacity
+              style={[
+                styles.sendButton,
+                {
+                  backgroundColor: status === "connected" ? "#007bff" : "#ccc",
+                },
+              ]}
+              onPress={sendMessage}
+              disabled={status !== "connected"}
+            >
+              <Text style={styles.sendButtonText}>Send</Text>
+            </TouchableOpacity>
+          </View>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#ffffff" },
   header: {
-    padding: 20,
+    paddingHorizontal: 20,
+    paddingBottom: 20,
     backgroundColor: "#ffffff",
-    paddingTop: Platform.OS === "android" ? 40 : 20,
+    // ลบ paddingTop แบบเก่าทิ้ง เพราะ SafeAreaView จัดการให้แล้ว
   },
   title: { fontSize: 24, fontWeight: "bold", marginBottom: 4 },
   statusText: { fontSize: 14, color: "#333", marginBottom: 16 },
@@ -196,6 +212,8 @@ const styles = StyleSheet.create({
     padding: 16,
     backgroundColor: "#ffffff",
     alignItems: "center",
+    borderTopWidth: 1,
+    borderColor: "#f0f0f0", // เพิ่มเส้นขอบบางๆ คั่นช่องพิมพ์
   },
   textInput: {
     flex: 1,
