@@ -1,32 +1,25 @@
 import mqtt from "mqtt";
 import { useEffect, useRef, useState } from "react";
-import {
-  FlatList,
-  KeyboardAvoidingView,
-  Platform,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
+// 📌 ตั้งค่า MQTT (ต้องใช้ Topic เดียวกับใน Wokwi)
 const MQTT_BROKER = "wss://broker.emqx.io:8084/mqtt";
-const CHAT_TOPIC = "spu/demo/chat"; // 📌 ต้องใช้ Topic เดียวกันทั้ง 2 เครื่อง
+const SENSOR_TOPIC = "spu/demo/sensor";
+const LED_TOPIC = "spu/demo/led";
 
 export default function App() {
   const clientRef = useRef(null);
   const [status, setStatus] = useState("disconnected");
 
-  // State สำหรับชื่อผู้ใช้ และ ข้อความ
-  const [username, setUsername] = useState("");
-  const [message, setMessage] = useState("");
-  const [chatHistory, setChatHistory] = useState([]);
+  // State สำหรับเก็บค่าเซ็นเซอร์และสถานะ LED
+  const [temperature, setTemperature] = useState("--");
+  const [humidity, setHumidity] = useState("--");
+  const [isLedOn, setIsLedOn] = useState(false);
 
   useEffect(() => {
     const client = mqtt.connect(MQTT_BROKER, {
-      clientId: `rn_chat_${Math.random().toString(16).slice(2, 8)}`,
+      clientId: `rn_dashboard_${Math.random().toString(16).slice(2, 8)}`,
       clean: true,
       reconnectPeriod: 4000,
     });
@@ -35,26 +28,23 @@ export default function App() {
 
     client.on("connect", () => {
       setStatus("connected");
-      client.subscribe(CHAT_TOPIC, (err) => {
+      // Subscribe รับค่าจากเซ็นเซอร์
+      client.subscribe(SENSOR_TOPIC, (err) => {
         if (err) console.log("Subscribe error:", err);
       });
     });
 
     client.on("message", (topic, payload) => {
-      try {
-        const parsedData = JSON.parse(payload.toString());
-
-        setChatHistory((prev) => {
-          const isDuplicate = prev.some((msg) => msg.id === parsedData.id);
-          if (isDuplicate) return prev; // ถ้ามีแล้ว ไม่ต้องทำอะไร
-          return [parsedData, ...prev]; // ถ้ายังไม่มี ให้เพิ่มเข้าไป
-        });
-      } catch (e) {
-        const fallbackId = Date.now().toString() + Math.random().toString();
-        setChatHistory((prev) => [
-          { sender: "Unknown", text: payload.toString(), id: fallbackId },
-          ...prev,
-        ]);
+      if (topic === SENSOR_TOPIC) {
+        try {
+          const data = JSON.parse(payload.toString());
+          setTemperature(data.temp !== undefined ? data.temp.toFixed(1) : "--");
+          setHumidity(
+            data.humidity !== undefined ? data.humidity.toFixed(1) : "--",
+          );
+        } catch (e) {
+          console.log("Error parsing JSON", e);
+        }
       }
     });
 
@@ -65,165 +55,144 @@ export default function App() {
     return () => client.end();
   }, []);
 
-  const sendMessage = () => {
-    if (!clientRef.current || status !== "connected" || !message.trim()) return;
+  // ฟังก์ชันสลับสถานะ LED และส่งคำสั่งผ่าน MQTT
+  const toggleLed = () => {
+    if (!clientRef.current || status !== "connected") return;
 
-    // ถ้าไม่ได้กรอกชื่อ ให้ใช้คำว่า Anonymous
-    const currentName = username.trim() !== "" ? username.trim() : "Anonymous";
+    const newState = !isLedOn;
+    setIsLedOn(newState);
 
-    const payloadObject = {
-      id: Date.now().toString(),
-      sender: currentName,
-      text: message.trim(),
-    };
-
-    clientRef.current.publish(CHAT_TOPIC, JSON.stringify(payloadObject));
-    setMessage("");
-  };
-
-  const renderMessageItem = ({ item }) => {
-    const currentName = username.trim() !== "" ? username.trim() : "Anonymous";
-    const isMe = item.sender === currentName; // เช็คว่าข้อความนี้เราเป็นคนส่งหรือไม่
-
-    return (
-      <View
-        style={[
-          styles.messageWrapper,
-          isMe ? styles.messageWrapperRight : styles.messageWrapperLeft,
-        ]}
-      >
-        {!isMe && <Text style={styles.senderName}>{item.sender}</Text>}
-        <View
-          style={[
-            styles.messageBubble,
-            isMe ? styles.myBubble : styles.otherBubble,
-          ]}
-        >
-          <Text
-            style={[
-              styles.messageText,
-              isMe ? { color: "#fff" } : { color: "#000" },
-            ]}
-          >
-            {item.text}
-          </Text>
-        </View>
-      </View>
-    );
+    // ส่งข้อความ "ON" หรือ "OFF" ไปที่บอร์ด
+    clientRef.current.publish(LED_TOPIC, newState ? "ON" : "OFF");
   };
 
   return (
     <SafeAreaProvider>
-      <SafeAreaView style={styles.container} edges={["top", "bottom"]}>
-        <KeyboardAvoidingView
-          style={{ flex: 1 }}
-          behavior={Platform.OS === "ios" ? "padding" : undefined}
-        >
-          {/* ── Header Area ── */}
-          <View style={styles.header}>
-            <Text style={styles.title}>MQTT Chat</Text>
-            <Text style={styles.statusText}>Status: {status}</Text>
-
-            {/* ช่องกรอกชื่อผู้ใช้ */}
-            <TextInput
-              style={styles.nameInput}
-              value={username}
-              onChangeText={setUsername}
-              placeholder="ใส่ชื่อของคุณ (เช่น Alexsander I)"
-            />
-          </View>
-
-          {/* ── Chat History ── */}
-          <FlatList
-            data={chatHistory}
-            keyExtractor={(item, index) =>
-              item.id ? `${item.id}-${index}` : index.toString()
-            }
-            renderItem={renderMessageItem}
-            inverted
-            contentContainerStyle={styles.chatContainer}
-            showsVerticalScrollIndicator={false}
-          />
-
-          {/* ── Input Area ── */}
-          <View style={styles.inputArea}>
-            <TextInput
-              style={styles.textInput}
-              value={message}
-              onChangeText={setMessage}
-              placeholder="พิมพ์ข้อความ..."
-              returnKeyType="send"
-              onSubmitEditing={sendMessage}
-            />
-            <TouchableOpacity
+      <SafeAreaView style={styles.container}>
+        {/* ── Header ── */}
+        <View style={styles.header}>
+          <Text style={styles.title}>IoT Smart Dashboard</Text>
+          <View style={styles.statusRow}>
+            <View
               style={[
-                styles.sendButton,
+                styles.dot,
                 {
-                  backgroundColor: status === "connected" ? "#007bff" : "#ccc",
+                  backgroundColor:
+                    status === "connected" ? "#4caf50" : "#f44336",
                 },
               ]}
-              onPress={sendMessage}
+            />
+            <Text style={styles.statusText}>{status}</Text>
+          </View>
+        </View>
+
+        {/* ── Sensor Data ── */}
+        <View style={styles.sensorContainer}>
+          <View style={[styles.card, styles.tempCard]}>
+            <Text style={styles.cardTitle}>Temperature</Text>
+            <Text style={styles.cardValue}>{temperature} °C</Text>
+          </View>
+          <View style={[styles.card, styles.humCard]}>
+            <Text style={styles.cardTitle}>Humidity</Text>
+            <Text style={styles.cardValue}>{humidity} %</Text>
+          </View>
+        </View>
+
+        {/* ── Device Control ── */}
+        <View style={styles.controlContainer}>
+          <Text style={styles.sectionTitle}>Device Control</Text>
+          <View style={styles.ledCard}>
+            <View>
+              <Text style={styles.ledTitle}>LED Status</Text>
+              <Text
+                style={{
+                  color: isLedOn ? "#4caf50" : "#888",
+                  fontWeight: "bold",
+                }}
+              >
+                {isLedOn ? "Currently ON" : "Currently OFF"}
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={[styles.toggleBtn, isLedOn ? styles.btnOn : styles.btnOff]}
+              onPress={toggleLed}
               disabled={status !== "connected"}
             >
-              <Text style={styles.sendButtonText}>Send</Text>
+              <Text style={styles.btnText}>
+                {isLedOn ? "TURN OFF" : "TURN ON"}
+              </Text>
             </TouchableOpacity>
           </View>
-        </KeyboardAvoidingView>
+        </View>
       </SafeAreaView>
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: "#ffffff" },
+  container: { flex: 1, backgroundColor: "#f0f2f5" },
   header: {
-    paddingHorizontal: 20,
-    paddingBottom: 20,
+    padding: 24,
     backgroundColor: "#ffffff",
-    // ลบ paddingTop แบบเก่าทิ้ง เพราะ SafeAreaView จัดการให้แล้ว
-  },
-  title: { fontSize: 24, fontWeight: "bold", marginBottom: 4 },
-  statusText: { fontSize: 14, color: "#333", marginBottom: 16 },
-  nameInput: {
-    borderWidth: 1,
+    borderBottomWidth: 1,
     borderColor: "#e0e0e0",
-    borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    fontSize: 16,
-    backgroundColor: "#f9f9f9",
   },
-  chatContainer: { paddingHorizontal: 16, paddingVertical: 10 },
-  messageWrapper: { marginBottom: 12, maxWidth: "80%" },
-  messageWrapperRight: { alignSelf: "flex-end" },
-  messageWrapperLeft: { alignSelf: "flex-start" },
-  senderName: { fontSize: 12, color: "#666", marginBottom: 4, marginLeft: 4 },
-  messageBubble: { padding: 12, borderRadius: 16 },
-  myBubble: { backgroundColor: "#007bff", borderBottomRightRadius: 4 },
-  otherBubble: { backgroundColor: "#f1f1f1", borderBottomLeftRadius: 4 },
-  messageText: { fontSize: 16 },
-  inputArea: {
+  title: { fontSize: 24, fontWeight: "bold", color: "#1a1a1a" },
+  statusRow: { flexDirection: "row", alignItems: "center", marginTop: 8 },
+  dot: { width: 10, height: 10, borderRadius: 5, marginRight: 6 },
+  statusText: { fontSize: 14, color: "#666", textTransform: "capitalize" },
+  sensorContainer: {
     flexDirection: "row",
     padding: 16,
-    backgroundColor: "#ffffff",
-    alignItems: "center",
-    borderTopWidth: 1,
-    borderColor: "#f0f0f0", // เพิ่มเส้นขอบบางๆ คั่นช่องพิมพ์
+    gap: 16,
+    justifyContent: "space-between",
   },
-  textInput: {
+  card: {
     flex: 1,
-    borderWidth: 1,
-    borderColor: "#e0e0e0",
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    fontSize: 16,
-    marginRight: 12,
+    padding: 20,
+    borderRadius: 16,
+    elevation: 3,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
   },
-  sendButton: {
-    paddingHorizontal: 20,
+  tempCard: { backgroundColor: "#fff0ed" },
+  humCard: { backgroundColor: "#e8f4fd" },
+  cardTitle: {
+    fontSize: 14,
+    color: "#555",
+    marginBottom: 8,
+    fontWeight: "600",
+  },
+  cardValue: { fontSize: 32, fontWeight: "bold", color: "#1a1a1a" },
+  controlContainer: { padding: 16 },
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: "bold",
+    color: "#333",
+    marginBottom: 12,
+  },
+  ledCard: {
+    flexDirection: "row",
+    backgroundColor: "#ffffff",
+    padding: 20,
+    borderRadius: 16,
+    alignItems: "center",
+    justifyContent: "space-between",
+    elevation: 2,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 3,
+  },
+  ledTitle: { fontSize: 16, fontWeight: "600", color: "#333", marginBottom: 4 },
+  toggleBtn: {
     paddingVertical: 12,
-    borderRadius: 20,
+    paddingHorizontal: 24,
+    borderRadius: 12,
   },
-  sendButtonText: { color: "#fff", fontWeight: "bold", fontSize: 16 },
+  btnOn: { backgroundColor: "#f44336" }, // ถ้าเปิดอยู่ ปุ่มจะเป็นสีแดงให้ปิด
+  btnOff: { backgroundColor: "#4caf50" }, // ถ้าปิดอยู่ ปุ่มจะเป็นสีเขียวให้เปิด
+  btnText: { color: "#ffffff", fontWeight: "bold", fontSize: 14 },
 });
